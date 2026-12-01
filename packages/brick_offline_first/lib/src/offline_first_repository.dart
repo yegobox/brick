@@ -370,19 +370,40 @@ abstract class OfflineFirstRepository<
     required Query? query,
     required bool deserializeSqlite,
   }) async {
-    await _pullTursoIfAvailable();
+    // Every alwaysHydrate read lands here, so a busy screen would otherwise
+    // pull the whole replica again on each read.
+    final last = _lastTursoPull;
+    if (last == null ||
+        DateTime.now().difference(last) >= backgroundTursoPullInterval) {
+      await _pullTursoIfAvailable();
+    }
     await hydrate<TModel>(
       query: query,
       deserializeSqlite: deserializeSqlite,
     );
   }
 
-  Future<void> _pullTursoIfAvailable() async {
+  /// Minimum time between the Turso pulls that background refreshes start.
+  /// Pulls the caller waits on (initialize, a model missing locally) always run.
+  @visibleForTesting
+  static Duration backgroundTursoPullInterval = const Duration(seconds: 30);
+
+  DateTime? _lastTursoPull;
+  Future<void>? _tursoPullInFlight;
+
+  /// Callers that pull while a pull runs share it rather than queue another.
+  Future<void> _pullTursoIfAvailable() =>
+      _tursoPullInFlight ??= _pullTurso().whenComplete(() {
+        _tursoPullInFlight = null;
+      });
+
+  Future<void> _pullTurso() async {
     try {
       final sync = await _tursoSyncCapable();
       if (sync == null) {
         return;
       }
+      _lastTursoPull = DateTime.now();
       logger.info('⬇️ [OfflineFirstRepository] pulling Turso replica');
       await sync.pull().timeout(
         _tursoSyncOperationTimeout,

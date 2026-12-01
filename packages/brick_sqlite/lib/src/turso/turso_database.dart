@@ -49,26 +49,29 @@ class TursoSqfliteDatabase extends TursoConnectionExecutor
   @override
   bool get isOpen => _isOpen;
 
+  // Pull and push do not take [_lock]. A pull can wait on Turso Cloud for as
+  // long as the network takes; under [_lock] every transaction queued behind
+  // it, and through SqliteProvider's own lock every read too, so a slow link
+  // froze the whole local database. turso_dart (>= 0.1.0+flipper.2) keeps
+  // them safe instead: it downloads on its own isolate and applies only
+  // between commands with no transaction open, and push waits for a pull.
+
   @override
   Future<bool> pull() async {
-    return _lock.synchronized(() async {
-      _checkOpen();
-      if (!_isSync) {
-        return false;
-      }
-      return _tursoDatabase.pull();
-    });
+    _checkOpen();
+    if (!_isSync) {
+      return false;
+    }
+    return _tursoDatabase.pull();
   }
 
   @override
   Future<void> push() async {
-    await _lock.synchronized(() async {
-      _checkOpen();
-      if (!_isSync) {
-        return;
-      }
-      await _tursoDatabase.push();
-    });
+    _checkOpen();
+    if (!_isSync) {
+      return;
+    }
+    await _tursoDatabase.push();
   }
 
   @override
